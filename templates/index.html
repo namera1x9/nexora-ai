@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#ffffff">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Nexora AI">
+    <title>Nexora AI</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <div class="app-shell" id="appShell">
+        <!-- Mobile / Tablet Sidebar Backdrop -->
+        <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+
+        <!-- Left Sidebar -->
+        <aside class="sidebar" id="sidebar" aria-label="Chat navigation">
+            <div class="sidebar-header">
+                <a href="/" class="brand" id="brandHome" aria-label="Nexora AI Home">
+                    <span class="brand-mark" aria-hidden="true">
+                        <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <defs>
+                                <linearGradient id="nexoraGrad" x1="4" y1="4" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+                                    <stop offset="0%" stop-color="#0284C7"/>
+                                    <stop offset="52%" stop-color="#4F46E5"/>
+                                    <stop offset="100%" stop-color="#7C3AED"/>
+                                </linearGradient>
+                            </defs>
+                            <rect x="2.5" y="2.5" width="27" height="27" rx="8" fill="url(#nexoraGrad)" fill-opacity="0.1" stroke="url(#nexoraGrad)" stroke-width="1.6"/>
+                            <path d="M10.5 22V10L21.5 22V10" stroke="url(#nexoraGrad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                            <circle cx="21.5" cy="10" r="1.8" fill="#0284C7"/>
+                            <circle cx="10.5" cy="22" r="1.8" fill="#7C3AED"/>
+                        </svg>
+                    </span>
+                    <span class="brand-text">
+                        <span class="brand-name">Nexora AI</span>
+                    </span>
+                </a>
+
+                <button
+                    type="button"
+                    class="icon-btn sidebar-collapse-btn"
+                    id="sidebarCollapseBtn"
+                    aria-label="Collapse sidebar"
+                    title="Collapse sidebar"
+                >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="3" width="18" height="18" rx="3"/>
+                        <path d="M9 3v18"/>
+                        <path d="M15 9l-3 3 3 3"/>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="sidebar-actions">
+                <button type="button" class="new-chat-btn" id="newChatBtn">
+                    <span class="new-chat-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 5v14M5 12h14"/>
+                        </svg>
+                    </span>
+                    <span>New Chat</span>
+                    <kbd class="shortcut-hint" aria-hidden="true">Ctrl K</kbd>
+                </button>
+
+                <div class="history-search-wrap">
+                    <svg class="history-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"/>
+                        <path d="M21 21l-4.35-4.35"/>
+                    </svg>
+                    <input
+                        type="search"
+                        id="historySearchInput"
+                        class="history-search-input"
+                        placeholder="Search chats..."
+                        aria-label="Search chat history"
+                        autocomplete="off"
+                    >
+                </div>
+            </div>
+
+            <!-- Chat History Section -->
+            <div class="history-section">
+                <div class="history-section-header">
+                    <span class="history-section-title">Chat History</span>
+                    <span class="history-count" id="historyCount">0</span>
+                </div>
+                <nav class="history-list" id="historyList" aria-label="Recent conversations"></nav>
+            </div>
+
+            <!-- Sidebar Bottom: Settings & User Profile -->
+            <div class="sidebar-footer">
+                <button type="button" class="sidebar-nav-btn" id="settingsBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                    </svg>
+                    <span>Settings</span>
+                </button>
+
+                <div class="profile-menu-wrap">
+                    <div class="profile-popover" id="profilePopover" role="menu" hidden>
+                        <button type="button" class="popover-item" id="popoverEditProfile" role="menuitem">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                                <circle cx="12" cy="7" r="4"/>
+                            </svg>
+                            <span>Edit Profile</span>
+                        </button>
+                        <button type="button" class="popover-item" id="popoverShortcuts" role="menuitem">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="2" y="6" width="20" height="12" rx="2"/>
+                                <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>
+                            </svg>
+                            <span>Keyboard Shortcuts</span>
+                        </button>
+                        <div class="popover-divider" role="separator"></div>
+                        <button type="button" class="popover-item danger" id="popoverClearChats" role="menuitem">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polyline points="3 6 5 6 21 6"/>
+                                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                                <path d="M10 11v6M14 11v6"/>
+                            </svg>
+                            <span>Clear Conversations</span>
+                        </button>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="user-profile-btn"
+                        id="userProfileBtn"
+                        aria-haspopup="menu"
+                        aria-expanded="false"
+                    >
+                        <span class="user-avatar" id="userAvatar" aria-hidden="true">NX</span>
+                        <span class="user-meta">
+                            <span class="user-name" id="userName">Nexora User</span>
+                            <span class="user-plan" id="userPlan">Local Workspace</span>
+                        </span>
+                        <svg class="profile-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="1"/>
+                            <circle cx="19" cy="12" r="1"/>
+                            <circle cx="5" cy="12" r="1"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="chat-main" id="chatMain">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button
+                        type="button"
+                        class="icon-btn sidebar-open-btn"
+                        id="sidebarOpenBtn"
+                        aria-label="Open sidebar"
+                        title="Open sidebar"
+                    >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <line x1="3" y1="6" x2="21" y2="6"/>
+                            <line x1="3" y1="12" x2="21" y2="12"/>
+                            <line x1="3" y1="18" x2="21" y2="18"/>
+                        </svg>
+                    </button>
+
+                    <div class="model-selector-wrap">
+                        <button
+                            type="button"
+                            class="model-selector-btn"
+                            id="modelSelectorBtn"
+                            aria-haspopup="listbox"
+                            aria-expanded="false"
+                        >
+                            <span class="model-status-dot" aria-hidden="true"></span>
+                            <span class="model-selector-label" id="selectedModelLabel">Nexora Core</span>
+                            <svg class="model-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polyline points="6 9 12 15 18 9"/>
+                            </svg>
+                        </button>
+
+                        <div class="model-dropdown" id="modelDropdown" role="listbox" aria-label="Select Nexora mode" hidden>
+                            <button type="button" class="model-option is-selected" role="option" aria-selected="true" data-model="Nexora Core">
+                                <span class="model-option-info">
+                                    <span class="model-option-name">Nexora Core</span>
+                                    <span class="model-option-desc">Balanced reasoning for everyday tasks</span>
+                                </span>
+                                <span class="model-check" aria-hidden="true">✓</span>
+                            </button>
+                            <button type="button" class="model-option" role="option" aria-selected="false" data-model="Nexora Studio">
+                                <span class="model-option-info">
+                                    <span class="model-option-name">Nexora Studio</span>
+                                    <span class="model-option-desc">Structured coding, writing, and analysis</span>
+                                </span>
+                                <span class="model-check" aria-hidden="true">✓</span>
+                            </button>
+                            <button type="button" class="model-option" role="option" aria-selected="false" data-model="Nexora Swift">
+                                <span class="model-option-info">
+                                    <span class="model-option-name">Nexora Swift</span>
+                                    <span class="model-option-desc">Concise answers and rapid iteration</span>
+                                </span>
+                                <span class="model-check" aria-hidden="true">✓</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="topbar-right">
+                    <span class="workspace-badge" title="Connected to Groq AI API">
+                        <span class="workspace-badge-dot" aria-hidden="true"></span>
+                        AI Ready
+                    </span>
+                    <button
+                        type="button"
+                        class="icon-btn mobile-new-chat-btn"
+                        id="mobileNewChatBtn"
+                        aria-label="Start new chat"
+                        title="New Chat"
+                    >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12 20h9"/>
+                            <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>
+                        </svg>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Scrollable Chat Viewport -->
+            <section class="chat-viewport" id="chatViewport" aria-label="Conversation area">
+                <!-- Welcome Screen -->
+                <div class="welcome-state" id="welcomeState">
+                    <div class="welcome-hero">
+                        <div class="welcome-emblem" aria-hidden="true">
+                            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                <defs>
+                                    <linearGradient id="welcomeGrad" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+                                        <stop offset="0%" stop-color="#0284C7"/>
+                                        <stop offset="50%" stop-color="#4F46E5"/>
+                                        <stop offset="100%" stop-color="#7C3AED"/>
+                                    </linearGradient>
+                                </defs>
+                                <rect x="4" y="4" width="40" height="40" rx="13" fill="url(#welcomeGrad)" fill-opacity="0.09" stroke="url(#welcomeGrad)" stroke-width="1.8"/>
+                                <path d="M16 32V16L32 32V16" stroke="url(#welcomeGrad)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+                                <circle cx="32" cy="16" r="2.4" fill="#0284C7"/>
+                                <circle cx="16" cy="32" r="2.4" fill="#7C3AED"/>
+                            </svg>
+                        </div>
+                        <h1 class="welcome-heading">What can I help you with?</h1>
+                        <p class="welcome-subtitle">
+                            Meet <strong>Nexora AI</strong> — your intelligent workspace assistant for software engineering, clear writing, research synthesis, and creative problem-solving.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Active Conversation Messages -->
+                <div class="messages-container" id="messagesContainer" aria-live="polite" hidden></div>
+            </section>
+
+            <!-- Bottom Message Composer -->
+            <footer class="composer-dock">
+                <form class="composer-box" id="composerForm" novalidate>
+                    <!-- Attached File Chips -->
+                    <div class="attachments-bar" id="attachmentsBar" hidden></div>
+
+                    <div class="composer-input-row">
+                        <textarea
+                            id="messageInput"
+                            class="message-input"
+                            rows="1"
+                            placeholder="Message Nexora AI..."
+                            aria-label="Message Nexora AI"
+                        ></textarea>
+                    </div>
+
+                    <div class="composer-toolbar">
+                        <div class="composer-tools-left">
+                            <input
+                                type="file"
+                                id="fileInput"
+                                class="sr-only"
+                                multiple
+                                aria-label="Attach files"
+                            >
+                            <button
+                                type="button"
+                                class="composer-icon-btn"
+                                id="attachBtn"
+                                aria-label="Attach file"
+                                title="Attach file"
+                            >
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                                </svg>
+                            </button>
+                            <span class="composer-hint">Enter to send &middot; Shift + Enter for new line</span>
+                        </div>
+
+                        <button
+                            type="submit"
+                            class="send-btn"
+                            id="sendBtn"
+                            aria-label="Send message"
+                            title="Send message"
+                            disabled
+                        >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 19V5"/>
+                                <path d="M5 12l7-7 7 7"/>
+                            </svg>
+                        </button>
+                    </div>
+                </form>
+                <p class="composer-footnote">
+                    Nexora AI can make mistakes. Verify important information.
+                </p>
+            </footer>
+        </main>
+    </div>
+
+    <!-- Settings Modal -->
+    <dialog class="modal-dialog" id="settingsDialog" aria-labelledby="settingsModalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title" id="settingsModalTitle">Settings</h2>
+                    <p class="modal-subtitle">Customize your Nexora AI interface preferences</p>
+                </div>
+                <button type="button" class="icon-btn modal-close-btn" id="closeSettingsBtn" aria-label="Close settings">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                </button>
+            </div>
+
+            <div class="modal-body">
+                <div class="setting-group">
+                    <label class="setting-label" for="displayNameInput">Display Name</label>
+                    <input
+                        type="text"
+                        id="displayNameInput"
+                        class="setting-input"
+                        maxlength="40"
+                        placeholder="Enter your name"
+                    >
+                </div>
+
+                <div class="setting-group">
+                    <label class="setting-label" for="workspaceLabelInput">Workspace Label</label>
+                    <input
+                        type="text"
+                        id="workspaceLabelInput"
+                        class="setting-input"
+                        maxlength="40"
+                        placeholder="e.g. Local Workspace"
+                    >
+                </div>
+
+                <div class="setting-row">
+                    <div class="setting-row-text">
+                        <span class="setting-label">Send with Enter</span>
+                        <span class="setting-help">Press Enter to send messages (Shift + Enter for new line)</span>
+                    </div>
+                    <label class="switch">
+                        <input type="checkbox" id="enterToSendToggle" checked>
+                        <span class="switch-slider"></span>
+                    </label>
+                </div>
+
+                <div class="setting-row">
+                    <div class="setting-row-text">
+                        <span class="setting-label">Compact Message Density</span>
+                        <span class="setting-help">Slightly tighter spacing in conversation threads</span>
+                    </div>
+                    <label class="switch">
+                        <input type="checkbox" id="compactModeToggle">
+                        <span class="switch-slider"></span>
+                    </label>
+                </div>
+
+                <div class="setting-danger-zone">
+                    <div>
+                        <span class="setting-label">Conversation History</span>
+                        <span class="setting-help">Clear all locally saved chat threads</span>
+                    </div>
+                    <div class="setting-danger-actions">
+                        <button type="button" class="btn-danger" id="clearAllHistoryBtn">Clear All</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn-secondary" id="cancelSettingsBtn">Cancel</button>
+                <button type="button" class="btn-primary" id="saveSettingsBtn">Save Changes</button>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- Keyboard Shortcuts Modal -->
+    <dialog class="modal-dialog modal-sm" id="shortcutsDialog" aria-labelledby="shortcutsModalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title" id="shortcutsModalTitle">Keyboard Shortcuts</h2>
+                    <p class="modal-subtitle">Navigate Nexora AI faster</p>
+                </div>
+                <button type="button" class="icon-btn modal-close-btn" id="closeShortcutsBtn" aria-label="Close shortcuts">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                </button>
+            </div>
+            <div class="modal-body shortcuts-list">
+                <div class="shortcut-row">
+                    <span>Start a new chat</span>
+                    <kbd>Ctrl + K</kbd>
+                </div>
+                <div class="shortcut-row">
+                    <span>Focus message box</span>
+                    <kbd>/</kbd>
+                </div>
+                <div class="shortcut-row">
+                    <span>Send message</span>
+                    <kbd>Enter</kbd>
+                </div>
+                <div class="shortcut-row">
+                    <span>Insert new line</span>
+                    <kbd>Shift + Enter</kbd>
+                </div>
+                <div class="shortcut-row">
+                    <span>Close dialogs / menus</span>
+                    <kbd>Esc</kbd>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
+    <!-- Toast Region -->
+    <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
+
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
