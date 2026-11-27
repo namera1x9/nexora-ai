@@ -1198,6 +1198,104 @@ a {
     border-radius: var(--radius-md);
 }
 
+/* Generated AI Image Card */
+.generated-image-card {
+    margin-top: 10px;
+    max-width: 440px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    background-color: #f8fafc;
+    box-shadow: var(--shadow-sm);
+}
+
+.generated-image-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    background: linear-gradient(110deg, #f1f5f9 25%, #e2e8f0 45%, #f1f5f9 65%);
+    background-size: 200% 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.generated-image-stage.is-loading {
+    animation: shimmerSlide 1.3s linear infinite;
+}
+
+.generated-image-status {
+    position: absolute;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid var(--border-subtle);
+}
+
+.generated-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+}
+
+.generated-image.is-loaded {
+    opacity: 1;
+}
+
+.generated-image-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background-color: #ffffff;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.generated-image-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    background-color: #f8fafc;
+    border: 1px solid var(--border-subtle);
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.generated-image-btn:hover {
+    background-color: var(--bg-hover);
+    border-color: var(--border-medium);
+}
+
+.generated-image-btn.primary {
+    color: #ffffff;
+    background: linear-gradient(135deg, #4f46e5, #2563eb);
+    border-color: #4338ca;
+}
+
+.generated-image-btn.primary:hover {
+    filter: brightness(1.06);
+}
+
+@keyframes shimmerSlide {
+    from {
+        background-position: 200% 0;
+    }
+    to {
+        background-position: -200% 0;
+    }
+}
+
 /* Formatted Markdown Assistant Output */
 .assistant-text.md-body {
     white-space: normal;

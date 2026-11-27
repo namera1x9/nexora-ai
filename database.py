@@ -125,12 +125,24 @@ def _serialize_conversation(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _serialize_message(row: dict[str, Any]) -> dict[str, Any]:
+    raw_attachments = row.get("attachments") or []
+    image_url = None
+    user_attachments = []
+
+    if isinstance(raw_attachments, list):
+        for item in raw_attachments:
+            if isinstance(item, dict) and item.get("kind") == "generated_image":
+                image_url = item.get("url")
+            else:
+                user_attachments.append(item)
+
     return {
         "id": str(row["id"]),
         "role": row["role"],
         "text": row["content"],
         "model": row.get("model"),
-        "attachments": row.get("attachments") or [],
+        "attachments": user_attachments,
+        "image_url": image_url,
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
     }
 
@@ -329,6 +341,7 @@ def save_chat_turn(
     user_text: str,
     assistant_text: str,
     attachments: list[dict[str, Any]] | None = None,
+    assistant_attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Atomically create (if needed) a user's conversation and persist a turn."""
     parsed_user = parse_uuid(user_id)
@@ -336,6 +349,9 @@ def save_chat_turn(
         raise ValueError("Invalid user ID.")
 
     clean_attachments = attachments if isinstance(attachments, list) else []
+    clean_assistant_attachments = (
+        assistant_attachments if isinstance(assistant_attachments, list) else []
+    )
 
     with get_db_connection() as conn:
         with conn.cursor() as cur:
@@ -376,10 +392,10 @@ def save_chat_turn(
             )
             cur.execute(
                 """
-                INSERT INTO public.messages (conversation_id, role, content, model)
-                VALUES (%s, 'assistant', %s, %s)
+                INSERT INTO public.messages (conversation_id, role, content, model, attachments)
+                VALUES (%s, 'assistant', %s, %s, %s)
                 """,
-                (conv_uuid, assistant_text, ui_model),
+                (conv_uuid, assistant_text, ui_model, Jsonb(clean_assistant_attachments)),
             )
         conn.commit()
 

@@ -1,7 +1,11 @@
+import json
 import os
+import random
 import re
+import urllib.parse
+import urllib.request
 
-from flask import Flask, current_app, jsonify, render_template, request, session
+from flask import Flask, Response, current_app, jsonify, render_template, request, session
 from groq import (
     APIConnectionError,
     APIStatusError,
@@ -26,6 +30,94 @@ SYSTEM_INSTRUCTION = (
 
 MAX_HISTORY_MESSAGES = 30
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+IMAGE_MODE_LABEL = "Nexora Imagine"
+POLLINATIONS_IMAGE_BASE = "https://image.pollinations.ai/prompt/"
+
+IMAGE_INTENT_PATTERNS = (
+    re.compile(
+        r"\b(generate|create|make|draw|paint|design|render|produce|show|send|give)\b"
+        r".*\b(image|images|picture|pictures|pic|pics|photo|photos|drawing|illustration|artwork|wallpaper|logo|poster|portrait)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:a\s+|an\s+)?(image|picture|pic|photo|drawing|wallpaper|logo|portrait)\s+of\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(tasveer|tasweer|pic|pics|photo|image)\b.*\b(banao|bana\s*do|bna\s*do|dikhao|bhejo|do|chahiye|chahie)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(banao|bana\s*do|bna\s*do|dikhao|bhejo)\b.*\b(tasveer|tasweer|pic|pics|photo|image)\b",
+        re.IGNORECASE,
+    ),
+)
+
+NON_IMAGE_QUESTION_RE = re.compile(
+    r"^\s*(what|how|why|when|where|which|explain|define|kya|kia|kaise)\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_image_request(message: str) -> bool:
+    """Detect whether a chat message is requesting AI image generation."""
+    clean = (message or "").strip()
+    if not clean or NON_IMAGE_QUESTION_RE.match(clean):
+        return False
+    return any(pattern.search(clean) for pattern in IMAGE_INTENT_PATTERNS)
+
+
+def _prepare_image_prompt_and_caption(
+    api_key: str, user_message: str
+) -> tuple[str, str]:
+    """Use Groq to translate/refine the user's request into an English FLUX prompt + same-language caption."""
+    fallback_prompt = user_message.strip()
+    fallback_caption = "Here is the generated image:"
+
+    if not api_key:
+        return fallback_prompt, fallback_caption
+
+    try:
+        client = Groq(api_key=api_key)
+        completion = client.chat.completions.create(
+            model="openai/gpt-oss-20b",
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "You convert user image requests into a concise, vivid English text-to-image prompt "
+                        "and a short 1-sentence friendly caption in the exact same language/script as the user "
+                        "(e.g., Roman Urdu if they wrote Roman Urdu, English if English). "
+                        'Return ONLY valid JSON: {"prompt": "...", "caption": "..."}'
+                    ),
+                },
+                {"role": "user", "content": user_message},
+            ],
+            temperature=0.5,
+            max_tokens=400,
+        )
+        raw = (completion.choices[0].message.content or "").strip()
+        match = re.search(r"\{.*\}", raw, re.DOTALL)
+        if match:
+            parsed = json.loads(match.group(0))
+            prompt = str(parsed.get("prompt") or "").strip()
+            caption = str(parsed.get("caption") or "").strip()
+            if prompt:
+                return prompt, caption or fallback_caption
+    except Exception:
+        pass
+
+    return fallback_prompt, fallback_caption
+
+
+def _build_pollinations_image_url(prompt: str) -> str:
+    """Build a deterministic Pollinations FLUX image URL."""
+    encoded = urllib.parse.quote(prompt.strip(), safe="")
+    seed = random.randint(1000, 999999)
+    return (
+        f"{POLLINATIONS_IMAGE_BASE}{encoded}"
+        f"?width=1024&height=1024&seed={seed}&nologo=true"
+    )
 
 
 def _get_current_user() -> dict | None:
@@ -153,6 +245,34 @@ def create_app() -> Flask:
     @app.route("/health", methods=["GET"])
     def health():
         return jsonify({"status": "ok"}), 200
+
+    @app.route("/api/image-download", methods=["GET"])
+    def download_generated_image():
+        user = _get_current_user()
+        if user is None:
+            return jsonify({"error": "Please sign in to continue."}), 401
+
+        target_url = str(request.args.get("url") or "").strip()
+        if not target_url.startswith(POLLINATIONS_IMAGE_BASE):
+            return jsonify({"error": "Invalid image download URL."}), 400
+
+        try:
+            req = urllib.request.Request(
+                target_url, headers={"User-Agent": "NexoraAI/1.0"}
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                image_bytes = resp.read()
+                content_type = resp.headers.get("Content-Type", "image/jpeg")
+            return Response(
+                image_bytes,
+                mimetype=content_type,
+                headers={
+                    "Content-Disposition": 'attachment; filename="nexora-ai-image.jpg"'
+                },
+            )
+        except Exception:
+            app.logger.exception("Failed to proxy generated image download")
+            return jsonify({"error": "Unable to download image right now."}), 502
 
     # -------------------------------------------------------------------------
     # Authentication Endpoints
@@ -360,6 +480,57 @@ def create_app() -> Flask:
                 return jsonify({"error": "Database error while loading conversation."}), 500
         else:
             history = payload.get("history") or []
+
+        is_image_request = ui_model == IMAGE_MODE_LABEL or _looks_like_image_request(
+            message
+        )
+
+        if is_image_request and message:
+            image_prompt, reply_text = _prepare_image_prompt_and_caption(api_key, message)
+            image_url = _build_pollinations_image_url(image_prompt)
+            assistant_attachments = [
+                {
+                    "kind": "generated_image",
+                    "url": image_url,
+                    "prompt": image_prompt,
+                }
+            ]
+            title = _build_chat_title(message, attachments)
+            try:
+                saved_conv = database.save_chat_turn(
+                    user_id=user["id"],
+                    conversation_id=chat_id,
+                    title=title,
+                    ui_model=ui_model,
+                    user_text=message,
+                    assistant_text=reply_text,
+                    attachments=attachments,
+                    assistant_attachments=assistant_attachments,
+                )
+            except (psycopg.Error, RuntimeError, ValueError, LookupError):
+                app.logger.exception("Failed to save image chat turn to Supabase")
+                return (
+                    jsonify(
+                        {
+                            "error": "Image generated, but saving the conversation to the database failed."
+                        }
+                    ),
+                    500,
+                )
+
+            return jsonify(
+                {
+                    "chat_id": saved_conv["id"],
+                    "title": saved_conv["title"],
+                    "group": saved_conv["group"],
+                    "reply": reply_text,
+                    "image_url": image_url,
+                    "model": IMAGE_MODE_LABEL
+                    if ui_model == IMAGE_MODE_LABEL
+                    else ui_model,
+                    "model_id": "flux",
+                }
+            )
 
         model_id = _resolve_model_id(ui_model)
         messages = _build_groq_messages(history, message, attachments)

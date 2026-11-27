@@ -474,6 +474,57 @@
         });
     }
 
+    function createGeneratedImageCard(imageUrl) {
+        const card = document.createElement("div");
+        card.className = "generated-image-card";
+
+        const stage = document.createElement("div");
+        stage.className = "generated-image-stage is-loading";
+
+        const status = document.createElement("span");
+        status.className = "generated-image-status";
+        status.textContent = "Generating image...";
+
+        const img = document.createElement("img");
+        img.className = "generated-image";
+        img.alt = "Generated AI image";
+        img.loading = "lazy";
+        img.src = imageUrl;
+
+        img.addEventListener("load", () => {
+            stage.classList.remove("is-loading");
+            status.hidden = true;
+            img.classList.add("is-loaded");
+        });
+
+        img.addEventListener("error", () => {
+            stage.classList.remove("is-loading");
+            status.textContent = "Unable to load image. Please try again.";
+        });
+
+        stage.append(status, img);
+
+        const footer = document.createElement("div");
+        footer.className = "generated-image-footer";
+
+        const openLink = document.createElement("a");
+        openLink.className = "generated-image-btn";
+        openLink.href = imageUrl;
+        openLink.target = "_blank";
+        openLink.rel = "noopener noreferrer";
+        openLink.textContent = "Open Full";
+
+        const downloadLink = document.createElement("a");
+        downloadLink.className = "generated-image-btn primary";
+        downloadLink.href = `/api/image-download?url=${encodeURIComponent(imageUrl)}`;
+        downloadLink.download = "nexora-ai-image.jpg";
+        downloadLink.textContent = "Download";
+
+        footer.append(openLink, downloadLink);
+        card.append(stage, footer);
+        return card;
+    }
+
     function createCopyButton(textToCopy) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -839,6 +890,10 @@
 
                 content.append(header, body);
 
+                if (!msg.pending && !msg.isError && msg.image_url) {
+                    content.appendChild(createGeneratedImageCard(msg.image_url));
+                }
+
                 if (!msg.pending && !msg.isError && msg.text) {
                     const actions = document.createElement("div");
                     actions.className = "message-actions";
@@ -1138,6 +1193,7 @@
             pendingAssistantMessage.isError = false;
             pendingAssistantMessage.model = data.model || state.selectedModel;
             pendingAssistantMessage.text = data.reply;
+            pendingAssistantMessage.image_url = data.image_url || null;
         } catch (error) {
             const friendlyError =
                 error && error.message
