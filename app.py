@@ -1,6 +1,7 @@
 import os
+import re
 
-from flask import Flask, current_app, jsonify, render_template, request
+from flask import Flask, current_app, jsonify, render_template, request, session
 from groq import (
     APIConnectionError,
     APIStatusError,
@@ -9,6 +10,7 @@ from groq import (
     RateLimitError,
 )
 import psycopg
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from config import Config
 import database
@@ -23,6 +25,21 @@ SYSTEM_INSTRUCTION = (
 )
 
 MAX_HISTORY_MESSAGES = 30
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _get_current_user() -> dict | None:
+    """Return the signed-in user dict from the session cookie, or None."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    try:
+        user = database.get_user_by_id(user_id)
+    except (psycopg.Error, RuntimeError):
+        return None
+    if user is None:
+        session.pop("user_id", None)
+    return user
 
 
 def _resolve_model_id(ui_model: str) -> str:
@@ -131,16 +148,120 @@ def create_app() -> Flask:
 
     @app.route("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html", current_user=_get_current_user())
 
     @app.route("/health", methods=["GET"])
     def health():
         return jsonify({"status": "ok"}), 200
 
+    # -------------------------------------------------------------------------
+    # Authentication Endpoints
+    # -------------------------------------------------------------------------
+
+    @app.route("/api/auth/register", methods=["POST"])
+    def register():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Invalid JSON request payload."}), 400
+
+        name = str(payload.get("name") or "").strip()
+        email = str(payload.get("email") or "").strip().lower()
+        password = str(payload.get("password") or "")
+
+        if len(name) < 2 or len(name) > 60:
+            return jsonify({"error": "Please enter your name (2–60 characters)."}), 400
+        if not EMAIL_RE.match(email) or len(email) > 120:
+            return jsonify({"error": "Please enter a valid email address."}), 400
+        if len(password) < 6 or len(password) > 128:
+            return jsonify({"error": "Password must be at least 6 characters long."}), 400
+
+        password_hash = generate_password_hash(password)
+        try:
+            user = database.create_user(name, email, password_hash)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 409
+        except (psycopg.Error, RuntimeError):
+            app.logger.exception("Failed to register user")
+            return jsonify({"error": "Unable to create account right now."}), 500
+
+        session.permanent = True
+        session["user_id"] = user["id"]
+        return jsonify({"user": user}), 201
+
+    @app.route("/api/auth/login", methods=["POST"])
+    def login():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Invalid JSON request payload."}), 400
+
+        email = str(payload.get("email") or "").strip().lower()
+        password = str(payload.get("password") or "")
+
+        if not email or not password:
+            return jsonify({"error": "Please enter both email and password."}), 400
+
+        try:
+            user_row = database.get_user_by_email(email)
+        except (psycopg.Error, RuntimeError):
+            app.logger.exception("Failed to look up user during login")
+            return jsonify({"error": "Unable to sign in right now."}), 500
+
+        if not user_row or not check_password_hash(user_row["password_hash"], password):
+            return jsonify({"error": "Invalid email or password."}), 401
+
+        session.permanent = True
+        session["user_id"] = user_row["id"]
+        safe_user = {
+            "id": user_row["id"],
+            "name": user_row["name"],
+            "email": user_row["email"],
+            "created_at": user_row.get("created_at"),
+        }
+        return jsonify({"user": safe_user})
+
+    @app.route("/api/auth/logout", methods=["POST"])
+    def logout():
+        session.clear()
+        return jsonify({"logged_out": True})
+
+    @app.route("/api/auth/me", methods=["GET"])
+    def current_user_info():
+        return jsonify({"user": _get_current_user()})
+
+    @app.route("/api/auth/profile", methods=["PATCH"])
+    def update_profile():
+        user = _get_current_user()
+        if user is None:
+            return jsonify({"error": "Please sign in to continue."}), 401
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Invalid JSON request payload."}), 400
+
+        name = str(payload.get("name") or "").strip()
+        if len(name) < 2 or len(name) > 60:
+            return jsonify({"error": "Display name must be 2–60 characters."}), 400
+
+        try:
+            updated = database.update_user_name(user["id"], name)
+        except (psycopg.Error, RuntimeError):
+            app.logger.exception("Failed to update user profile")
+            return jsonify({"error": "Unable to update profile right now."}), 500
+
+        return jsonify({"user": updated})
+
+    # -------------------------------------------------------------------------
+    # Per-User Conversations & Chat Endpoints
+    # -------------------------------------------------------------------------
+
     @app.route("/api/chats", methods=["GET"])
     def get_chats():
+        user = _get_current_user()
+        if user is None:
+            return jsonify({"error": "Please sign in to continue."}), 401
+
         try:
-            chats = database.list_conversations()
+            chats = database.list_conversations(user["id"])
             return jsonify({"chats": chats})
         except (psycopg.Error, RuntimeError):
             app.logger.exception("Failed to load conversations from Supabase")
@@ -148,8 +269,12 @@ def create_app() -> Flask:
 
     @app.route("/api/chats", methods=["DELETE"])
     def delete_all_chats():
+        user = _get_current_user()
+        if user is None:
+            return jsonify({"error": "Please sign in to continue."}), 401
+
         try:
-            database.clear_all_conversations()
+            database.clear_all_conversations(user["id"])
             return jsonify({"cleared": True})
         except (psycopg.Error, RuntimeError):
             app.logger.exception("Failed to clear conversations from Supabase")
@@ -157,8 +282,12 @@ def create_app() -> Flask:
 
     @app.route("/api/chats/<chat_id>", methods=["GET"])
     def get_chat(chat_id: str):
+        user = _get_current_user()
+        if user is None:
+            return jsonify({"error": "Please sign in to continue."}), 401
+
         try:
-            chat = database.get_conversation_with_messages(chat_id)
+            chat = database.get_conversation_with_messages(chat_id, user["id"])
             if chat is None:
                 return jsonify({"error": "Conversation not found."}), 404
             return jsonify({"chat": chat})
@@ -168,8 +297,12 @@ def create_app() -> Flask:
 
     @app.route("/api/chats/<chat_id>", methods=["DELETE"])
     def remove_chat(chat_id: str):
+        user = _get_current_user()
+        if user is None:
+            return jsonify({"error": "Please sign in to continue."}), 401
+
         try:
-            deleted = database.delete_conversation(chat_id)
+            deleted = database.delete_conversation(chat_id, user["id"])
             if not deleted:
                 return jsonify({"error": "Conversation not found."}), 404
             return jsonify({"deleted": True})
@@ -179,6 +312,10 @@ def create_app() -> Flask:
 
     @app.route("/api/chat", methods=["POST"])
     def chat():
+        user = _get_current_user()
+        if user is None:
+            return jsonify({"error": "Please sign in to continue."}), 401
+
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify({"error": "Invalid JSON request payload."}), 400
@@ -210,14 +347,13 @@ def create_app() -> Flask:
                 500,
             )
 
-        # Load authoritative multi-turn context from Supabase when continuing a chat
         if chat_id is not None:
             try:
-                existing = database.get_conversation(chat_id)
+                existing = database.get_conversation(chat_id, user["id"])
                 if existing is None:
                     return jsonify({"error": "Conversation not found."}), 404
                 history = database.get_conversation_messages(
-                    chat_id, limit=MAX_HISTORY_MESSAGES
+                    chat_id, user["id"], limit=MAX_HISTORY_MESSAGES
                 )
             except (psycopg.Error, RuntimeError):
                 app.logger.exception("Failed to read conversation history from Supabase")
@@ -300,6 +436,7 @@ def create_app() -> Flask:
         title = _build_chat_title(message, attachments)
         try:
             saved_conv = database.save_chat_turn(
+                user_id=user["id"],
                 conversation_id=chat_id,
                 title=title,
                 ui_model=ui_model,

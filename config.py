@@ -1,3 +1,4 @@
+from datetime import timedelta
 import os
 from pathlib import Path
 import secrets
@@ -15,6 +16,10 @@ class Config:
     """Base application configuration."""
 
     SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+    PERMANENT_SESSION_LIFETIME = timedelta(days=30)
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_COOKIE_SECURE = os.environ.get("VERCEL") == "1"
     DATABASE_PATH = os.environ.get("DATABASE_PATH", str(INSTANCE_DIR / "nexora.db"))
     DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
     GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()

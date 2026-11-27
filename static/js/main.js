@@ -11,6 +11,8 @@
     };
 
     const state = {
+        user: null,
+        authMode: "login",
         chats: [],
         activeChatId: null,
         selectedModel: "Nexora Core",
@@ -22,6 +24,19 @@
 
     // DOM Elements
     const el = {
+        authScreen: document.getElementById("authScreen"),
+        authTitle: document.getElementById("authTitle"),
+        authSubtitle: document.getElementById("authSubtitle"),
+        authTabLogin: document.getElementById("authTabLogin"),
+        authTabRegister: document.getElementById("authTabRegister"),
+        authErrorBox: document.getElementById("authErrorBox"),
+        authForm: document.getElementById("authForm"),
+        authNameField: document.getElementById("authNameField"),
+        authNameInput: document.getElementById("authNameInput"),
+        authEmailInput: document.getElementById("authEmailInput"),
+        authPasswordInput: document.getElementById("authPasswordInput"),
+        authTogglePassword: document.getElementById("authTogglePassword"),
+        authSubmitBtn: document.getElementById("authSubmitBtn"),
         appShell: document.getElementById("appShell"),
         sidebar: document.getElementById("sidebar"),
         sidebarBackdrop: document.getElementById("sidebarBackdrop"),
@@ -39,6 +54,7 @@
         popoverEditProfile: document.getElementById("popoverEditProfile"),
         popoverShortcuts: document.getElementById("popoverShortcuts"),
         popoverClearChats: document.getElementById("popoverClearChats"),
+        popoverLogoutBtn: document.getElementById("popoverLogoutBtn"),
         userAvatar: document.getElementById("userAvatar"),
         userName: document.getElementById("userName"),
         userPlan: document.getElementById("userPlan"),
@@ -98,10 +114,148 @@
         }
     }
 
+    function loadBootstrapUser() {
+        try {
+            const node = document.getElementById("nexoraUserData");
+            if (!node) return null;
+            const parsed = JSON.parse(node.textContent || "null");
+            return parsed && parsed.id ? parsed : null;
+        } catch {
+            return null;
+        }
+    }
+
+    function setAuthMode(mode) {
+        state.authMode = mode === "register" ? "register" : "login";
+        const isRegister = state.authMode === "register";
+
+        el.authTabLogin.classList.toggle("is-active", !isRegister);
+        el.authTabLogin.setAttribute("aria-selected", String(!isRegister));
+        el.authTabRegister.classList.toggle("is-active", isRegister);
+        el.authTabRegister.setAttribute("aria-selected", String(isRegister));
+
+        el.authNameField.hidden = !isRegister;
+        el.authNameInput.required = isRegister;
+        el.authPasswordInput.autocomplete = isRegister ? "new-password" : "current-password";
+        el.authTitle.textContent = isRegister ? "Create your account" : "Welcome to Nexora AI";
+        el.authSubtitle.textContent = isRegister
+            ? "Create an account to save your private chat history"
+            : "Sign in to access your private chats across devices";
+        el.authSubmitBtn.textContent = isRegister ? "Create Account" : "Sign In";
+        el.authErrorBox.hidden = true;
+        el.authErrorBox.textContent = "";
+    }
+
+    function showAuthError(message) {
+        el.authErrorBox.textContent = message;
+        el.authErrorBox.hidden = false;
+    }
+
+    function syncAuthUI() {
+        const isLoggedIn = Boolean(state.user && state.user.id);
+        el.authScreen.hidden = isLoggedIn;
+        el.appShell.hidden = !isLoggedIn;
+        applyProfileAndSettings();
+    }
+
+    function handleUnauthorized(message) {
+        state.user = null;
+        state.chats = [];
+        state.activeChatId = null;
+        state.attachments = [];
+        closeAllDropdowns();
+        syncAuthUI();
+        renderHistory();
+        renderMessages();
+        if (message) {
+            showAuthError(message);
+        }
+    }
+
+    async function handleAuthSubmit(event) {
+        event.preventDefault();
+        el.authErrorBox.hidden = true;
+
+        const isRegister = state.authMode === "register";
+        const name = el.authNameInput.value.trim();
+        const email = el.authEmailInput.value.trim();
+        const password = el.authPasswordInput.value;
+
+        if (isRegister && name.length < 2) {
+            showAuthError("Please enter your full name (at least 2 characters).");
+            return;
+        }
+        if (!email) {
+            showAuthError("Please enter your email address.");
+            return;
+        }
+        if (password.length < 6) {
+            showAuthError("Password must be at least 6 characters long.");
+            return;
+        }
+
+        el.authSubmitBtn.disabled = true;
+        el.authSubmitBtn.textContent = isRegister ? "Creating Account..." : "Signing In...";
+
+        try {
+            const endpoint = isRegister ? "/api/auth/register" : "/api/auth/login";
+            const body = isRegister ? { name, email, password } : { email, password };
+            const response = await fetch(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.user) {
+                throw new Error(data.error || "Authentication failed. Please try again.");
+            }
+
+            state.user = data.user;
+            state.chats = [];
+            state.activeChatId = null;
+            el.authForm.reset();
+            syncAuthUI();
+            renderHistory();
+            renderMessages();
+            await fetchChats();
+            showToast(`Welcome, ${state.user.name}`);
+            el.messageInput.focus();
+        } catch (error) {
+            showAuthError(error.message || "Unable to sign in right now.");
+        } finally {
+            el.authSubmitBtn.disabled = false;
+            el.authSubmitBtn.textContent =
+                state.authMode === "register" ? "Create Account" : "Sign In";
+        }
+    }
+
+    async function handleLogout() {
+        closeAllDropdowns();
+        try {
+            await fetch("/api/auth/logout", { method: "POST" });
+        } catch {
+            // Proceed with local sign-out state reset
+        }
+        state.user = null;
+        state.chats = [];
+        state.activeChatId = null;
+        state.attachments = [];
+        setAuthMode("login");
+        syncAuthUI();
+        renderHistory();
+        renderMessages();
+        showToast("Signed out");
+    }
+
     async function fetchChats() {
+        if (!state.user) return;
         try {
             const response = await fetch("/api/chats");
-            const data = await response.json();
+            const data = await response.json().catch(() => ({}));
+            if (response.status === 401) {
+                handleUnauthorized("Please sign in to view your chats.");
+                return;
+            }
             if (!response.ok || !Array.isArray(data.chats)) {
                 throw new Error(data.error || "Unable to load chat history.");
             }
@@ -189,9 +343,12 @@
     // =========================================================================
 
     function applyProfileAndSettings() {
-        el.userName.textContent = state.settings.displayName || "Nexora User";
-        el.userPlan.textContent = state.settings.workspaceLabel || "Local Workspace";
-        el.userAvatar.textContent = getInitials(state.settings.displayName);
+        const displayName = state.user?.name || state.settings.displayName || "Nexora User";
+        const subLabel = state.user?.email || state.settings.workspaceLabel || "Private Account";
+
+        el.userName.textContent = displayName;
+        el.userPlan.textContent = subLabel;
+        el.userAvatar.textContent = getInitials(displayName);
         el.appShell.classList.toggle("compact-mode", Boolean(state.settings.compactMode));
 
         el.selectedModelLabel.textContent = state.selectedModel;
@@ -762,7 +919,11 @@
             renderMessages();
             try {
                 const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
-                const data = await response.json();
+                const data = await response.json().catch(() => ({}));
+                if (response.status === 401) {
+                    handleUnauthorized("Please sign in to continue.");
+                    return;
+                }
                 if (!response.ok || !data.chat) {
                     throw new Error(data.error || "Unable to load conversation.");
                 }
@@ -789,6 +950,10 @@
                     method: "DELETE"
                 });
                 const data = await response.json().catch(() => ({}));
+                if (response.status === 401) {
+                    handleUnauthorized("Please sign in to continue.");
+                    return;
+                }
                 if (!response.ok && response.status !== 404) {
                     throw new Error(data.error || "Unable to delete conversation.");
                 }
@@ -811,6 +976,10 @@
         try {
             const response = await fetch("/api/chats", { method: "DELETE" });
             const data = await response.json().catch(() => ({}));
+            if (response.status === 401) {
+                handleUnauthorized("Please sign in to continue.");
+                return;
+            }
             if (!response.ok) {
                 throw new Error(data.error || "Unable to clear conversations.");
             }
@@ -940,6 +1109,11 @@
                 data = null;
             }
 
+            if (response.status === 401) {
+                handleUnauthorized("Your session expired. Please sign in again.");
+                return;
+            }
+
             if (!response.ok || !data || !data.reply) {
                 const serverError =
                     data && data.error
@@ -995,7 +1169,7 @@
 
     function openSettingsModal() {
         closeAllDropdowns();
-        el.displayNameInput.value = state.settings.displayName;
+        el.displayNameInput.value = state.user?.name || state.settings.displayName;
         el.workspaceLabelInput.value = state.settings.workspaceLabel;
         el.enterToSendToggle.checked = state.settings.enterToSend;
         el.compactModeToggle.checked = state.settings.compactMode;
@@ -1060,12 +1234,49 @@
             clearAllChats();
         });
 
+        el.popoverLogoutBtn.addEventListener("click", handleLogout);
+
+        // Auth events
+        el.authTabLogin.addEventListener("click", () => setAuthMode("login"));
+        el.authTabRegister.addEventListener("click", () => setAuthMode("register"));
+        el.authForm.addEventListener("submit", handleAuthSubmit);
+        el.authTogglePassword.addEventListener("click", () => {
+            const isPassword = el.authPasswordInput.type === "password";
+            el.authPasswordInput.type = isPassword ? "text" : "password";
+            el.authTogglePassword.setAttribute(
+                "aria-label",
+                isPassword ? "Hide password" : "Show password"
+            );
+        });
+
         // Settings dialog
         el.closeSettingsBtn.addEventListener("click", () => el.settingsDialog.close());
         el.cancelSettingsBtn.addEventListener("click", () => el.settingsDialog.close());
-        el.saveSettingsBtn.addEventListener("click", () => {
-            state.settings.displayName =
-                el.displayNameInput.value.trim() || DEFAULT_SETTINGS.displayName;
+        el.saveSettingsBtn.addEventListener("click", async () => {
+            const newName =
+                el.displayNameInput.value.trim() ||
+                state.user?.name ||
+                DEFAULT_SETTINGS.displayName;
+
+            if (state.user && newName !== state.user.name) {
+                try {
+                    const response = await fetch("/api/auth/profile", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ name: newName })
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (response.ok && data.user) {
+                        state.user = data.user;
+                    } else if (data.error) {
+                        showToast(data.error);
+                    }
+                } catch {
+                    showToast("Unable to update profile name on server.");
+                }
+            }
+
+            state.settings.displayName = newName;
             state.settings.workspaceLabel =
                 el.workspaceLabelInput.value.trim() || DEFAULT_SETTINGS.workspaceLabel;
             state.settings.enterToSend = el.enterToSendToggle.checked;
@@ -1146,6 +1357,8 @@
         });
 
         document.addEventListener("keydown", (event) => {
+            if (!state.user) return;
+
             if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
                 event.preventDefault();
                 startNewChat();
@@ -1183,13 +1396,17 @@
 
     async function init() {
         loadState();
-        applyProfileAndSettings();
+        state.user = loadBootstrapUser();
+        setAuthMode("login");
+        syncAuthUI();
         renderHistory();
         renderAttachments();
         renderMessages();
         updateSendButtonState();
         bindEvents();
-        await fetchChats();
+        if (state.user) {
+            await fetchChats();
+        }
     }
 
     init();
