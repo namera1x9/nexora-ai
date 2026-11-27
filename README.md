@@ -36,7 +36,17 @@ Nexora AI/
    ```
 4. Open `http://127.0.0.1:5000` (or `http://<your-PC-IP>:5000` on the same Wi-Fi).
 
-## Deploy Online (Render)
+## Deploy Online (Vercel — Free, No Card Required)
+
+1. Push this project to **GitHub** (already configured with `app.py` and `requirements.txt` for Vercel's Flask preset).
+2. Sign in to [Vercel](https://vercel.com/) with GitHub → **Add New... → Project** → import your `nexora-ai` repository.
+3. Under **Environment Variables**, add:
+   - `GROQ_API_KEY`
+   - `DATABASE_URL` (your Supabase Session Pooler URI)
+   - `SECRET_KEY` (any strong random string)
+4. Click **Deploy**. Once live, open your `https://...vercel.app` URL on mobile and tap **Add to Home Screen**.
+
+## Deploy Online (Render Alternative)
 
 1. Push this project folder to a **GitHub** repository (`.env` is automatically ignored by `.gitignore`).
 2. Sign in to [Render](https://render.com/) → **New +** → **Web Service** and connect your GitHub repo.
