@@ -474,53 +474,121 @@
         });
     }
 
+    async function dataUrlToBlob(imageUrl) {
+        const res = await fetch(imageUrl);
+        return res.blob();
+    }
+
     function createGeneratedImageCard(imageUrl) {
         const card = document.createElement("div");
         card.className = "generated-image-card";
 
         const stage = document.createElement("div");
-        stage.className = "generated-image-stage is-loading";
-
-        const status = document.createElement("span");
-        status.className = "generated-image-status";
-        status.textContent = "Generating image...";
+        stage.className = "generated-image-stage";
 
         const img = document.createElement("img");
         img.className = "generated-image";
         img.alt = "Generated AI image";
-        img.loading = "lazy";
         img.src = imageUrl;
 
-        img.addEventListener("load", () => {
-            stage.classList.remove("is-loading");
-            status.hidden = true;
-            img.classList.add("is-loaded");
-        });
-
-        img.addEventListener("error", () => {
-            stage.classList.remove("is-loading");
-            status.textContent = "Unable to load image. Please try again.";
-        });
-
-        stage.append(status, img);
+        stage.appendChild(img);
 
         const footer = document.createElement("div");
         footer.className = "generated-image-footer";
 
-        const openLink = document.createElement("a");
-        openLink.className = "generated-image-btn";
-        openLink.href = imageUrl;
-        openLink.target = "_blank";
-        openLink.rel = "noopener noreferrer";
-        openLink.textContent = "Open Full";
+        const shareBtn = document.createElement("button");
+        shareBtn.type = "button";
+        shareBtn.className = "generated-image-btn";
+        shareBtn.appendChild(
+            createIconSvg([
+                "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8",
+                "M16 6l-4-4-4 4",
+                "M12 2v13"
+            ])
+        );
+        const shareLabel = document.createElement("span");
+        shareLabel.textContent = "Share";
+        shareBtn.appendChild(shareLabel);
 
-        const downloadLink = document.createElement("a");
-        downloadLink.className = "generated-image-btn primary";
-        downloadLink.href = `/api/image-download?url=${encodeURIComponent(imageUrl)}`;
-        downloadLink.download = "nexora-ai-image.jpg";
-        downloadLink.textContent = "Download";
+        shareBtn.addEventListener("click", async () => {
+            try {
+                const blob = await dataUrlToBlob(imageUrl);
+                const file = new File([blob], "nexora-ai-image.jpg", {
+                    type: blob.type || "image/jpeg"
+                });
 
-        footer.append(openLink, downloadLink);
+                if (
+                    navigator.share &&
+                    navigator.canShare &&
+                    navigator.canShare({ files: [file] })
+                ) {
+                    await navigator.share({
+                        title: "Nexora AI Image",
+                        files: [file]
+                    });
+                    return;
+                }
+
+                if (navigator.clipboard && window.ClipboardItem) {
+                    const pngBlob = await new Promise((resolve) => {
+                        const canvas = document.createElement("canvas");
+                        const tempImg = new Image();
+                        tempImg.onload = () => {
+                            canvas.width = tempImg.naturalWidth || 1024;
+                            canvas.height = tempImg.naturalHeight || 1024;
+                            canvas.getContext("2d").drawImage(tempImg, 0, 0);
+                            canvas.toBlob(resolve, "image/png");
+                        };
+                        tempImg.src = imageUrl;
+                    });
+                    if (pngBlob) {
+                        await navigator.clipboard.write([
+                            new ClipboardItem({ "image/png": pngBlob })
+                        ]);
+                        showToast("Image copied to clipboard — paste anywhere to share!");
+                        return;
+                    }
+                }
+
+                showToast("Use Download to save and share this image.");
+            } catch (err) {
+                if (err && err.name === "AbortError") return;
+                showToast("Unable to share right now — use Download instead.");
+            }
+        });
+
+        const downloadBtn = document.createElement("button");
+        downloadBtn.type = "button";
+        downloadBtn.className = "generated-image-btn primary";
+        downloadBtn.appendChild(
+            createIconSvg([
+                "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+                "M7 10l5 5 5-5",
+                "M12 15V3"
+            ])
+        );
+        const dlLabel = document.createElement("span");
+        dlLabel.textContent = "Download";
+        downloadBtn.appendChild(dlLabel);
+
+        downloadBtn.addEventListener("click", async () => {
+            try {
+                const blob = await dataUrlToBlob(imageUrl);
+                const objectUrl = URL.createObjectURL(blob);
+                const anchor = document.createElement("a");
+                anchor.href = objectUrl;
+                anchor.download = `nexora-ai-${Date.now()}.jpg`;
+                document.body.appendChild(anchor);
+                anchor.click();
+                anchor.remove();
+                window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+                showToast("Image downloaded");
+            } catch {
+                showToast("Unable to download image.");
+            }
+        });
+
+        footer.append(shareBtn, downloadBtn);
         card.append(stage, footer);
         return card;
     }
@@ -894,7 +962,7 @@
                     content.appendChild(createGeneratedImageCard(msg.image_url));
                 }
 
-                if (!msg.pending && !msg.isError && msg.text) {
+                if (!msg.pending && !msg.isError && !msg.image_url && msg.text) {
                     const actions = document.createElement("div");
                     actions.className = "message-actions";
                     actions.appendChild(createCopyButton(msg.text));

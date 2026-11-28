@@ -1,11 +1,10 @@
 import json
 import os
-import random
 import re
-import urllib.parse
+import urllib.error
 import urllib.request
 
-from flask import Flask, Response, current_app, jsonify, render_template, request, session
+from flask import Flask, current_app, jsonify, render_template, request, session
 from groq import (
     APIConnectionError,
     APIStatusError,
@@ -25,99 +24,153 @@ SYSTEM_INSTRUCTION = (
     "(for example: if the user asks in English, reply in English; if in Roman Urdu or Roman Hindi, "
     "reply naturally in Roman Urdu/Hindi; if in Urdu script, reply in Urdu script; if in any other language, "
     "reply in that same language), unless the user explicitly asks for another language. "
+    "Never invent or output external image URLs or fake links. "
     "Provide clear, accurate, and well-structured responses."
 )
 
 MAX_HISTORY_MESSAGES = 30
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 IMAGE_MODE_LABEL = "Nexora Imagine"
-POLLINATIONS_IMAGE_BASE = "https://image.pollinations.ai/prompt/"
+
+IMAGE_KEYWORD_RE = re.compile(
+    r"\b(pic|pics|picture|pictures|photo|photos|image|images|tasveer|tasweer|"
+    r"wallpaper|logo|drawing|illustration|artwork|portrait|sketch|painting|avatar|dp)\b",
+    re.IGNORECASE,
+)
 
 IMAGE_INTENT_PATTERNS = (
     re.compile(
-        r"\b(generate|create|make|draw|paint|design|render|produce|show|send|give)\b"
-        r".*\b(image|images|picture|pictures|pic|pics|photo|photos|drawing|illustration|artwork|wallpaper|logo|poster|portrait)\b",
+        r"\b(generate|create|make|draw|paint|design|render|produce|show|send|give|get)\b"
+        r".*\b(image|images|picture|pictures|pic|pics|photo|photos|drawing|illustration|artwork|wallpaper|logo|poster|portrait|sketch|painting|avatar|dp)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"^(?:a\s+|an\s+)?(image|picture|pic|photo|drawing|wallpaper|logo|portrait)\s+of\b",
+        r"^(?:a\s+|an\s+)?(image|picture|pic|photo|drawing|wallpaper|logo|portrait|sketch|painting)\s+of\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(tasveer|tasweer|pic|pics|photo|image)\b.*\b(banao|bana\s*do|bna\s*do|dikhao|bhejo|do|chahiye|chahie)\b",
+        r"\b(tasveer|tasweer|pic|pics|photo|image|wallpaper|logo|dp)\b.*"
+        r"\b(banao|bana|bna|dikhao|dikha|bhjo|bhejo|bhej|send|do|de|dedo|chahiye|chahie|lao)\b",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(banao|bana\s*do|bna\s*do|dikhao|bhejo)\b.*\b(tasveer|tasweer|pic|pics|photo|image)\b",
+        r"\b(banao|bana|bna|dikhao|dikha|bhjo|bhejo|bhej|send|lao)\b.*"
+        r"\b(tasveer|tasweer|pic|pics|photo|image|wallpaper|logo|dp)\b",
         re.IGNORECASE,
     ),
 )
 
 NON_IMAGE_QUESTION_RE = re.compile(
-    r"^\s*(what|how|why|when|where|which|explain|define|kya|kia|kaise)\b",
+    r"^\s*(what\s+is|how\s+(?:does|do|to)|why\s+(?:is|do|does)|explain|define)\b",
     re.IGNORECASE,
 )
 
 
-def _looks_like_image_request(message: str) -> bool:
-    """Detect whether a chat message is requesting AI image generation."""
-    clean = (message or "").strip()
-    if not clean or NON_IMAGE_QUESTION_RE.match(clean):
-        return False
-    return any(pattern.search(clean) for pattern in IMAGE_INTENT_PATTERNS)
+def _detect_and_prepare_image_request(
+    api_key: str, user_message: str, force_image: bool = False
+) -> tuple[bool, str, str]:
+    """Determine if the user wants an image, and produce an English FLUX prompt + caption."""
+    clean = (user_message or "").strip()
+    if not clean:
+        return False, "", ""
+
+    has_keyword = bool(IMAGE_KEYWORD_RE.search(clean))
+    regex_match = any(p.search(clean) for p in IMAGE_INTENT_PATTERNS)
+
+    if not force_image:
+        if not has_keyword:
+            return False, "", ""
+        if NON_IMAGE_QUESTION_RE.match(clean) and not regex_match:
+            return False, "", ""
+
+    fallback_prompt = clean
+    fallback_caption = "Here is your image:"
+
+    if api_key:
+        try:
+            client = Groq(api_key=api_key)
+            system_msg = (
+                "Decide if the user wants you to generate/send a visual image or picture "
+                "(including Roman Urdu/Hindi phrases like 'pic bhjo', 'tasveer banao', 'cat ki pic do', "
+                "'send pic', 'generate image'). "
+                "Set is_image_request=false ONLY if they are asking a factual/coding question about images. "
+                "If is_image_request=true, write a vivid, detailed English image generation prompt (under 35 words) "
+                "and a short 1-sentence friendly caption in the exact same language/script as the user. "
+                'Return ONLY JSON: {"is_image_request": true/false, "prompt": "...", "caption": "..."}'
+            )
+            if force_image:
+                system_msg = (
+                    "Convert the user's request into a vivid English text-to-image prompt (under 35 words) "
+                    "and a short 1-sentence friendly caption in the exact same language/script as the user. "
+                    'Return ONLY JSON: {"is_image_request": true, "prompt": "...", "caption": "..."}'
+                )
+
+            completion = client.chat.completions.create(
+                model="openai/gpt-oss-20b",
+                messages=[
+                    {"role": "system", "content": system_msg},
+                    {"role": "user", "content": clean},
+                ],
+                temperature=0.4,
+                max_tokens=400,
+            )
+            raw = (completion.choices[0].message.content or "").strip()
+            match = re.search(r"\{.*\}", raw, re.DOTALL)
+            if match:
+                parsed = json.loads(match.group(0))
+                wants_img = True if force_image else bool(parsed.get("is_image_request"))
+                if not wants_img:
+                    return False, "", ""
+                prompt = str(parsed.get("prompt") or "").strip() or fallback_prompt
+                caption = str(parsed.get("caption") or "").strip() or fallback_caption
+                return True, prompt, caption
+        except Exception:
+            pass
+
+    if force_image or regex_match:
+        return True, fallback_prompt, fallback_caption
+    return False, "", ""
 
 
-def _prepare_image_prompt_and_caption(
-    api_key: str, user_message: str
-) -> tuple[str, str]:
-    """Use Groq to translate/refine the user's request into an English FLUX prompt + same-language caption."""
-    fallback_prompt = user_message.strip()
-    fallback_caption = "Here is the generated image:"
-
-    if not api_key:
-        return fallback_prompt, fallback_caption
-
-    try:
-        client = Groq(api_key=api_key)
-        completion = client.chat.completions.create(
-            model="openai/gpt-oss-20b",
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You convert user image requests into a concise, vivid English text-to-image prompt "
-                        "and a short 1-sentence friendly caption in the exact same language/script as the user "
-                        "(e.g., Roman Urdu if they wrote Roman Urdu, English if English). "
-                        'Return ONLY valid JSON: {"prompt": "...", "caption": "..."}'
-                    ),
-                },
-                {"role": "user", "content": user_message},
-            ],
-            temperature=0.5,
-            max_tokens=400,
-        )
-        raw = (completion.choices[0].message.content or "").strip()
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if match:
-            parsed = json.loads(match.group(0))
-            prompt = str(parsed.get("prompt") or "").strip()
-            caption = str(parsed.get("caption") or "").strip()
-            if prompt:
-                return prompt, caption or fallback_caption
-    except Exception:
-        pass
-
-    return fallback_prompt, fallback_caption
-
-
-def _build_pollinations_image_url(prompt: str) -> str:
-    """Build a deterministic Pollinations FLUX image URL."""
-    encoded = urllib.parse.quote(prompt.strip(), safe="")
-    seed = random.randint(1000, 999999)
-    return (
-        f"{POLLINATIONS_IMAGE_BASE}{encoded}"
-        f"?width=1024&height=1024&seed={seed}&nologo=true"
+def _generate_cloudflare_image(prompt: str) -> str:
+    """Generate a JPEG image via Cloudflare Workers AI FLUX and return a data URI."""
+    account_id = current_app.config.get("CLOUDFLARE_ACCOUNT_ID", "")
+    api_token = current_app.config.get("CLOUDFLARE_API_TOKEN", "")
+    model_id = current_app.config.get(
+        "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
     )
+
+    if not account_id or not api_token:
+        raise RuntimeError(
+            "Image service is not configured. Please add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in .env."
+        )
+
+    endpoint = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model_id}"
+    payload = json.dumps({"prompt": prompt, "steps": 4}).encode("utf-8")
+    req = urllib.request.Request(
+        endpoint,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {api_token}",
+            "Content-Type": "application/json",
+            "User-Agent": "NexoraAI/1.0",
+        },
+        method="POST",
+    )
+
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+
+    if not body.get("success"):
+        errors = body.get("errors") or []
+        detail = errors[0].get("message") if errors and isinstance(errors[0], dict) else "Unknown error"
+        raise RuntimeError(f"Image generation failed: {detail}")
+
+    b64_image = (body.get("result") or {}).get("image") or ""
+    if not b64_image:
+        raise RuntimeError("No image data returned by the image generator.")
+
+    return f"data:image/jpeg;base64,{b64_image}"
 
 
 def _get_current_user() -> dict | None:
@@ -245,34 +298,6 @@ def create_app() -> Flask:
     @app.route("/health", methods=["GET"])
     def health():
         return jsonify({"status": "ok"}), 200
-
-    @app.route("/api/image-download", methods=["GET"])
-    def download_generated_image():
-        user = _get_current_user()
-        if user is None:
-            return jsonify({"error": "Please sign in to continue."}), 401
-
-        target_url = str(request.args.get("url") or "").strip()
-        if not target_url.startswith(POLLINATIONS_IMAGE_BASE):
-            return jsonify({"error": "Invalid image download URL."}), 400
-
-        try:
-            req = urllib.request.Request(
-                target_url, headers={"User-Agent": "NexoraAI/1.0"}
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                image_bytes = resp.read()
-                content_type = resp.headers.get("Content-Type", "image/jpeg")
-            return Response(
-                image_bytes,
-                mimetype=content_type,
-                headers={
-                    "Content-Disposition": 'attachment; filename="nexora-ai-image.jpg"'
-                },
-            )
-        except Exception:
-            app.logger.exception("Failed to proxy generated image download")
-            return jsonify({"error": "Unable to download image right now."}), 502
 
     # -------------------------------------------------------------------------
     # Authentication Endpoints
@@ -481,13 +506,45 @@ def create_app() -> Flask:
         else:
             history = payload.get("history") or []
 
-        is_image_request = ui_model == IMAGE_MODE_LABEL or _looks_like_image_request(
-            message
+        is_image_request, image_prompt, reply_text = _detect_and_prepare_image_request(
+            api_key, message, force_image=(ui_model == IMAGE_MODE_LABEL)
         )
 
         if is_image_request and message:
-            image_prompt, reply_text = _prepare_image_prompt_and_caption(api_key, message)
-            image_url = _build_pollinations_image_url(image_prompt)
+            try:
+                image_url = _generate_cloudflare_image(image_prompt)
+            except urllib.error.HTTPError as exc:
+                app.logger.warning("Cloudflare image HTTP error (%s)", exc.code)
+                if exc.code == 429:
+                    return (
+                        jsonify(
+                            {
+                                "error": "Daily image limit reached or service busy. Please try again in a moment."
+                            }
+                        ),
+                        429,
+                    )
+                return (
+                    jsonify(
+                        {
+                            "error": "Image generation failed right now. Please try again."
+                        }
+                    ),
+                    502,
+                )
+            except Exception as exc:
+                app.logger.exception("Failed to generate Cloudflare FLUX image")
+                return (
+                    jsonify(
+                        {
+                            "error": str(exc)
+                            if isinstance(exc, RuntimeError)
+                            else "Unable to generate image right now. Please try again."
+                        }
+                    ),
+                    502,
+                )
+
             assistant_attachments = [
                 {
                     "kind": "generated_image",
@@ -525,10 +582,10 @@ def create_app() -> Flask:
                     "group": saved_conv["group"],
                     "reply": reply_text,
                     "image_url": image_url,
-                    "model": IMAGE_MODE_LABEL
-                    if ui_model == IMAGE_MODE_LABEL
-                    else ui_model,
-                    "model_id": "flux",
+                    "model": IMAGE_MODE_LABEL,
+                    "model_id": current_app.config.get(
+                        "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
+                    ),
                 }
             )
 
