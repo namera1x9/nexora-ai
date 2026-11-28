@@ -94,13 +94,13 @@ def _detect_and_prepare_image_request(
                 "(including Roman Urdu/Hindi phrases like 'pic bhjo', 'tasveer banao', 'cat ki pic do', "
                 "'send pic', 'generate image'). "
                 "Set is_image_request=false ONLY if they are asking a factual/coding question about images. "
-                "If is_image_request=true, write a vivid, detailed English image generation prompt (under 35 words) "
+                "If is_image_request=true, write a clean, studio-quality English image prompt (30-45 words: crisp focus, natural lighting, clean uncluttered background, balanced anatomy, high detail, NO random text or artifacts) "
                 "and a short 1-sentence friendly caption in the exact same language/script as the user. "
                 'Return ONLY JSON: {"is_image_request": true/false, "prompt": "...", "caption": "..."}'
             )
             if force_image:
                 system_msg = (
-                    "Convert the user's request into a vivid English text-to-image prompt (under 35 words) "
+                    "Convert the user's request into a clean, studio-quality English image prompt (30-45 words: crisp focus, natural lighting, clean uncluttered background, balanced anatomy, high detail, NO random text or artifacts) "
                     "and a short 1-sentence friendly caption in the exact same language/script as the user. "
                     'Return ONLY JSON: {"is_image_request": true, "prompt": "...", "caption": "..."}'
                 )
@@ -132,24 +132,13 @@ def _detect_and_prepare_image_request(
     return False, "", ""
 
 
-def _generate_cloudflare_image(prompt: str) -> str:
-    """Generate a JPEG image via Cloudflare Workers AI FLUX and return a data URI."""
-    account_id = current_app.config.get("CLOUDFLARE_ACCOUNT_ID", "")
-    api_token = current_app.config.get("CLOUDFLARE_API_TOKEN", "")
-    model_id = current_app.config.get(
-        "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
-    )
-
-    if not account_id or not api_token:
-        raise RuntimeError(
-            "Image service is not configured. Please add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in .env."
-        )
-
+def _call_cloudflare_image_model(
+    account_id: str, api_token: str, model_id: str, payload: dict
+) -> str:
     endpoint = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model_id}"
-    payload = json.dumps({"prompt": prompt, "steps": 4}).encode("utf-8")
     req = urllib.request.Request(
         endpoint,
-        data=payload,
+        data=json.dumps(payload).encode("utf-8"),
         headers={
             "Authorization": f"Bearer {api_token}",
             "Content-Type": "application/json",
@@ -171,6 +160,53 @@ def _generate_cloudflare_image(prompt: str) -> str:
         raise RuntimeError("No image data returned by the image generator.")
 
     return f"data:image/jpeg;base64,{b64_image}"
+
+
+def _generate_cloudflare_image(prompt: str) -> tuple[str, str]:
+    """Generate a high-quality JPEG image via Cloudflare Workers AI and return (data_uri, model_id)."""
+    account_id = current_app.config.get("CLOUDFLARE_ACCOUNT_ID", "")
+    api_token = current_app.config.get("CLOUDFLARE_API_TOKEN", "")
+    primary_model = current_app.config.get(
+        "CLOUDFLARE_IMAGE_MODEL", "@cf/leonardo/lucid-origin"
+    )
+    fallback_model = current_app.config.get(
+        "CLOUDFLARE_FALLBACK_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
+    )
+
+    if not account_id or not api_token:
+        raise RuntimeError(
+            "Image service is not configured. Please add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in .env."
+        )
+
+    try:
+        return (
+            _call_cloudflare_image_model(
+                account_id, api_token, primary_model, {"prompt": prompt}
+            ),
+            primary_model,
+        )
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            raise
+        app.logger.warning(
+            "Primary image model %s failed (%s), falling back to %s",
+            primary_model,
+            exc.code,
+            fallback_model,
+        )
+    except Exception:
+        app.logger.warning(
+            "Primary image model %s failed, falling back to %s",
+            primary_model,
+            fallback_model,
+        )
+
+    return (
+        _call_cloudflare_image_model(
+            account_id, api_token, fallback_model, {"prompt": prompt, "steps": 8}
+        ),
+        fallback_model,
+    )
 
 
 def _get_current_user() -> dict | None:
@@ -512,7 +548,7 @@ def create_app() -> Flask:
 
         if is_image_request and message:
             try:
-                image_url = _generate_cloudflare_image(image_prompt)
+                image_url, used_image_model = _generate_cloudflare_image(image_prompt)
             except urllib.error.HTTPError as exc:
                 app.logger.warning("Cloudflare image HTTP error (%s)", exc.code)
                 if exc.code == 429:
@@ -583,9 +619,7 @@ def create_app() -> Flask:
                     "reply": reply_text,
                     "image_url": image_url,
                     "model": IMAGE_MODE_LABEL,
-                    "model_id": current_app.config.get(
-                        "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
-                    ),
+                    "model_id": used_image_model,
                 }
             )
 

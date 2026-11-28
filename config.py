@@ -25,7 +25,8 @@ class Config:
     GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
     CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     CLOUDFLARE_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+    CLOUDFLARE_IMAGE_MODEL = "@cf/leonardo/lucid-origin"
+    CLOUDFLARE_FALLBACK_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
     DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
     GROQ_MODEL_MAP = {
         "Nexora Core": "openai/gpt-oss-120b",
