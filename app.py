@@ -163,49 +163,24 @@ def _call_cloudflare_image_model(
 
 
 def _generate_cloudflare_image(prompt: str) -> tuple[str, str]:
-    """Generate a high-quality JPEG image via Cloudflare Workers AI and return (data_uri, model_id)."""
+    """Generate a JPEG image via Cloudflare Workers AI FLUX and return (data_uri, model_id)."""
     account_id = current_app.config.get("CLOUDFLARE_ACCOUNT_ID", "")
     api_token = current_app.config.get("CLOUDFLARE_API_TOKEN", "")
-    primary_model = current_app.config.get(
-        "CLOUDFLARE_IMAGE_MODEL", "@cf/leonardo/lucid-origin"
+    model_id = current_app.config.get(
+        "CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
     )
-    fallback_model = current_app.config.get(
-        "CLOUDFLARE_FALLBACK_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell"
-    )
+    steps = int(current_app.config.get("CLOUDFLARE_IMAGE_STEPS", 6))
 
     if not account_id or not api_token:
         raise RuntimeError(
             "Image service is not configured. Please add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in .env."
         )
 
-    try:
-        return (
-            _call_cloudflare_image_model(
-                account_id, api_token, primary_model, {"prompt": prompt}
-            ),
-            primary_model,
-        )
-    except urllib.error.HTTPError as exc:
-        if exc.code == 429:
-            raise
-        app.logger.warning(
-            "Primary image model %s failed (%s), falling back to %s",
-            primary_model,
-            exc.code,
-            fallback_model,
-        )
-    except Exception:
-        app.logger.warning(
-            "Primary image model %s failed, falling back to %s",
-            primary_model,
-            fallback_model,
-        )
-
     return (
         _call_cloudflare_image_model(
-            account_id, api_token, fallback_model, {"prompt": prompt, "steps": 8}
+            account_id, api_token, model_id, {"prompt": prompt, "steps": steps}
         ),
-        fallback_model,
+        model_id,
     )
 
 
@@ -334,6 +309,10 @@ def create_app() -> Flask:
     @app.route("/health", methods=["GET"])
     def health():
         return jsonify({"status": "ok"}), 200
+
+    @app.route("/favicon.ico", methods=["GET"])
+    def favicon():
+        return ("", 204)
 
     # -------------------------------------------------------------------------
     # Authentication Endpoints
@@ -555,7 +534,7 @@ def create_app() -> Flask:
                     return (
                         jsonify(
                             {
-                                "error": "Daily image limit reached or service busy. Please try again in a moment."
+                                "error": "Today's free Cloudflare image quota (10,000 neurons) is used up. It resets automatically at 00:00 UTC (5:00 AM PKT). Text chat still works normally!"
                             }
                         ),
                         429,
